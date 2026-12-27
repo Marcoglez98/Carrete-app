@@ -21,7 +21,7 @@ class MainActivity : Activity() {
   private val prefs by lazy { getSharedPreferences("carrete", MODE_PRIVATE) }
   private var files = listOf<DocumentFile>()
 
-  override fun onCreate(state: Bundle?) { super.onCreate(state); load() }
+  override fun onCreate(state: Bundle?) { super.onCreate(state); load(); checkUpdate() }
   override fun onResume() { super.onResume(); draw() }
 
   override fun onActivityResult(code: Int, result: Int, data: Intent?) {
@@ -145,6 +145,34 @@ class MainActivity : Activity() {
         } catch (e: Exception) { failed++ }
       }
       runOnUiThread { Toast.makeText(this, "Encontradas: $found. Con error: $failed", Toast.LENGTH_LONG).show(); draw() }
+    }.start()
+  }
+
+  private fun checkUpdate() = Thread {
+    try {
+      val j = JSONObject(URL("https://api.github.com/repos/Marcoglez98/Carrete-app/releases/latest").readText())
+      val latest = j.getString("tag_name").removePrefix("v").toInt()
+      val mine = packageManager.getPackageInfo(packageName, 0).versionName!!.toInt()
+      val url = j.getJSONArray("assets").getJSONObject(0).getString("browser_download_url")
+      if (latest > mine) runOnUiThread {
+        AlertDialog.Builder(this).setTitle("Hay una actualización").setPositiveButton("Actualizar") { _, _ -> install(url) }.setNegativeButton("Después", null).show()
+      }
+    } catch (e: Exception) { }
+  }.start()
+
+  private fun install(url: String) {
+    val dm = getSystemService(DOWNLOAD_SERVICE) as android.app.DownloadManager
+    val id = dm.enqueue(android.app.DownloadManager.Request(Uri.parse(url)).setTitle("Carrete")
+      .setDestinationInExternalFilesDir(this, null, "carrete-${System.currentTimeMillis()}.apk"))
+    Toast.makeText(this, "Descargando…", Toast.LENGTH_LONG).show()
+    Thread {
+      while (true) {
+        Thread.sleep(1000)
+        val status = dm.query(android.app.DownloadManager.Query().setFilterById(id)).use { if (it.moveToFirst()) it.getInt(it.getColumnIndexOrThrow("status")) else 16 }
+        if (status == 16) return@Thread
+        if (status == 8) break
+      }
+      runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(id), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
     }.start()
   }
 }
