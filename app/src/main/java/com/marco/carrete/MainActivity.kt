@@ -67,10 +67,18 @@ class MainActivity : Activity() {
     var backdrop: Bitmap? = null
     files.randomOrNull()?.let { f ->
       backdrop = BitmapFactory.decodeFile(poster(f).path)
-      val hero = cover(f).apply { alpha = 0f; animate().alpha(1f).duration = 700 }
-      page.addView(hero, LinearLayout.LayoutParams(-1, dp(380)).apply { topMargin = dp(14) })
-      page.addView(label(title(f), 24f).apply { setPadding(0, dp(12), 0, dp(10)) })
-      page.addView(pill("▶  Reproducir", GOLD, DARK) { details(f) })
+      val hero = cover(f) as FrameLayout
+      hero.alpha = 0f; hero.translationY = dp(24).toFloat(); hero.animate().alpha(1f).translationY(0f).duration = 800
+      (hero.getChildAt(0) as? ImageView)?.startAnimation(android.view.animation.ScaleAnimation(1f, 1.12f, 1f, 1.12f, 1, 0.5f, 1, 0.3f).apply {
+        duration = 12000; repeatCount = -1; repeatMode = 2
+      })
+      hero.addView(View(this).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF0141216.toInt(), 0x00141216)) }, FrameLayout.LayoutParams(-1, dp(190), Gravity.BOTTOM))
+      val over = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(16)) }
+      over.addView(label(title(f), 30f).apply { typeface = android.graphics.Typeface.create("sans-serif-black", 0); setPadding(0, 0, 0, dp(4)) })
+      over.addView(label(info(f).optString("year"), 13f, 0xFFC9C2CF.toInt()).apply { setPadding(0, 0, 0, dp(12)) })
+      over.addView(pill("▶  Reproducir", GOLD, DARK) { details(f) })
+      hero.addView(over, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+      page.addView(hero, LinearLayout.LayoutParams(-1, dp(440)).apply { topMargin = dp(14) })
     }
     if (files.isEmpty()) page.addView(pill("Elegir carpeta", GOLD, DARK) { pickFolder() })
     val width = (resources.displayMetrics.widthPixels - dp(52)) / 3
@@ -97,11 +105,12 @@ class MainActivity : Activity() {
   private fun details(f: DocumentFile) {
     val data = info(f)
     val saved = prefs.getLong(f.uri.toString(), 0)
-    val d = AlertDialog.Builder(this).setTitle(title(f))
-      .setMessage(listOf(data.optString("year"), data.optString("overview")).filter { it.isNotEmpty() }.joinToString("\n\n"))
-      .setPositiveButton(if (saved > 5000) "Continuar" else "Reproducir") { _, _ -> play(f, saved) }
-    if (saved > 5000) d.setNegativeButton("Empezar de nuevo") { _, _ -> play(f, 0) }
-    d.show()
+    sheet(title(f)) { d ->
+      item(label(data.optString("year"), 13f, 0xFFC9C2CF.toInt()))
+      item(label(data.optString("overview"), 15f, 0xFFE8E3EC.toInt()).apply { setLineSpacing(0f, 1.25f) })
+      item(pill(if (saved > 5000) "▶  Continuar" else "▶  Reproducir", GOLD, DARK) { d.dismiss(); play(f, saved) })
+      if (saved > 5000) item(pill("↺  Empezar de nuevo") { d.dismiss(); play(f, 0) })
+    }
   }
 
   private fun play(f: DocumentFile, from: Long) =
@@ -109,12 +118,19 @@ class MainActivity : Activity() {
 
   private fun pickFolder() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 1)
 
-  private fun settings() {
-    val input = EditText(this).apply { hint = "Token de lectura de TMDB"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setText(prefs.getString("token", "")) }
+  private fun settings() = sheet("Ajustes") { d ->
+    item(label("INFORMACIÓN DE PELÍCULAS · TMDB", 11f, 0xFFC9C2CF.toInt()).apply { letterSpacing = 0.12f })
+    val input = EditText(context).apply {
+      hint = "Pega tu token de lectura"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+      setText(prefs.getString("token", "")); setTextColor(-1); setHintTextColor(0xFF8A8492.toInt()); textSize = 15f
+      background = round(0xFF2A2730.toInt(), 14); setPadding(dp(16), dp(14), dp(16), dp(14))
+    }
     fun save() = prefs.edit().putString("token", input.text.toString().trim()).apply()
-    AlertDialog.Builder(this).setTitle("Ajustes").setView(input)
-      .setPositiveButton("Guardar y actualizar") { _, _ -> save(); update() }
-      .setNeutralButton("Elegir carpeta") { _, _ -> save(); pickFolder() }.show()
+    item(input)
+    item(pill("Guardar y actualizar carátulas", GOLD, DARK) { save(); d.dismiss(); update() })
+    item(label("BIBLIOTECA", 11f, 0xFFC9C2CF.toInt()).apply { letterSpacing = 0.12f; setPadding(0, dp(14), 0, 0) })
+    item(pill("Cambiar carpeta") { save(); d.dismiss(); pickFolder() })
+    item(label("Aplicación realizada por Marco Gonzalez", 12f, 0xFF8A8492.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) })
   }
 
   private fun read(url: String): ByteArray {
