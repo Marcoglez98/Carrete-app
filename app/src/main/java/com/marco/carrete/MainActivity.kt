@@ -22,7 +22,18 @@ class MainActivity : Activity() {
   private var files = listOf<DocumentFile>()
 
   override fun onCreate(state: Bundle?) { super.onCreate(state); load(); checkUpdate() }
-  override fun onResume() { super.onResume(); draw() }
+  private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+  private var slide: Runnable? = null
+  private var busy = false
+  private val tried = mutableSetOf<String>()
+
+  override fun onResume() {
+    super.onResume(); load(); draw()
+    val missing = files.filter { !prefs.contains("info:" + it.name) && it.name.orEmpty() !in tried }
+    if (missing.isNotEmpty() && !prefs.getString("token", "").isNullOrEmpty()) update(missing)
+  }
+
+  override fun onPause() { super.onPause(); slide?.let { handler.removeCallbacks(it) } }
 
   override fun onActivityResult(code: Int, result: Int, data: Intent?) {
     val uri = data?.data ?: return
@@ -49,11 +60,30 @@ class MainActivity : Activity() {
   private fun title(f: DocumentFile) = info(f).optString("title").ifEmpty { clean(f.name.orEmpty()) }
   private fun poster(f: DocumentFile) = File(filesDir, "${f.name.hashCode()}.jpg")
 
-  private fun cover(f: DocumentFile): View {
+  private fun hero(f: DocumentFile): View {
+    val hero = cover(f, false)
+    (hero.getChildAt(0) as? ImageView)?.startAnimation(android.view.animation.ScaleAnimation(1f, 1.12f, 1f, 1.12f, 1, 0.5f, 1, 0.3f).apply { duration = 9000; fillAfter = true })
+    hero.addView(shade(), FrameLayout.LayoutParams(-1, dp(200), Gravity.BOTTOM))
+    val over = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(16)) }
+    over.addView(label(title(f), 30f).apply { typeface = android.graphics.Typeface.create("sans-serif-black", 0) })
+    over.addView(label(info(f).optString("year"), 13f, 0xFFC9C2CF.toInt()).apply { setPadding(0, dp(4), 0, dp(12)) })
+    over.addView(pill("▶  Reproducir", GOLD, DARK) { details(f) })
+    hero.addView(over, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+    return hero
+  }
+
+  private fun shade() = View(this).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF0141216.toInt(), 0x00141216)) }
+
+  private fun cover(f: DocumentFile, named: Boolean): FrameLayout {
     val box = FrameLayout(this).apply { background = round(0xFF1F4E5F.toInt()); clipToOutline = true }
     val image = BitmapFactory.decodeFile(poster(f).path)
     if (image != null) box.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(image) }, FrameLayout.LayoutParams(-1, -1))
-    else box.addView(label(title(f), 14f).apply { setPadding(dp(10), dp(10), dp(10), dp(10)) }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+    if (named) {
+      box.addView(shade(), FrameLayout.LayoutParams(-1, dp(72), Gravity.BOTTOM))
+      box.addView(label(title(f), 13f).apply {
+        maxLines = 2; typeface = android.graphics.Typeface.create("sans-serif-medium", 0); setPadding(dp(8), 0, dp(8), dp(8))
+      }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+    }
     box.setOnClickListener { details(f) }
     return box
   }
@@ -65,30 +95,30 @@ class MainActivity : Activity() {
     top.addView(pill("Ajustes") { settings() })
     page.addView(top)
     var backdrop: Bitmap? = null
-    files.randomOrNull()?.let { f ->
-      backdrop = BitmapFactory.decodeFile(poster(f).path)
-      val hero = cover(f) as FrameLayout
-      hero.alpha = 0f; hero.translationY = dp(24).toFloat(); hero.animate().alpha(1f).translationY(0f).duration = 800
-      (hero.getChildAt(0) as? ImageView)?.startAnimation(android.view.animation.ScaleAnimation(1f, 1.12f, 1f, 1.12f, 1, 0.5f, 1, 0.3f).apply {
-        duration = 12000; repeatCount = -1; repeatMode = 2
-      })
-      hero.addView(View(this).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF0141216.toInt(), 0x00141216)) }, FrameLayout.LayoutParams(-1, dp(190), Gravity.BOTTOM))
-      val over = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(16)) }
-      over.addView(label(title(f), 30f).apply { typeface = android.graphics.Typeface.create("sans-serif-black", 0); setPadding(0, 0, 0, dp(4)) })
-      over.addView(label(info(f).optString("year"), 13f, 0xFFC9C2CF.toInt()).apply { setPadding(0, 0, 0, dp(12)) })
-      over.addView(pill("▶  Reproducir", GOLD, DARK) { details(f) })
-      hero.addView(over, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-      page.addView(hero, LinearLayout.LayoutParams(-1, dp(440)).apply { topMargin = dp(14) })
+    slide?.let { handler.removeCallbacks(it) }
+    val list = files.shuffled()
+    if (list.isNotEmpty()) {
+      backdrop = BitmapFactory.decodeFile(poster(list[0]).path)
+      val stage = FrameLayout(this)
+      stage.addView(hero(list[0]))
+      page.addView(stage, LinearLayout.LayoutParams(-1, dp(440)).apply { topMargin = dp(14) })
+      var i = 0
+      if (list.size > 1) slide = object : Runnable {
+        override fun run() {
+          i = (i + 1) % list.size
+          val next = hero(list[i]).apply { alpha = 0f }
+          stage.addView(next)
+          next.animate().alpha(1f).setDuration(1400).withEndAction { while (stage.childCount > 1) stage.removeViewAt(0) }
+          handler.postDelayed(this, 7000)
+        }
+      }.also { handler.postDelayed(it, 7000) }
     }
     if (files.isEmpty()) page.addView(pill("Elegir carpeta", GOLD, DARK) { pickFolder() })
     val width = (resources.displayMetrics.widthPixels - dp(52)) / 3
     files.chunked(3).forEach { group ->
       val row = LinearLayout(this)
       group.forEach { f ->
-        val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        cell.addView(cover(f), LinearLayout.LayoutParams(width, width * 3 / 2))
-        cell.addView(label(title(f), 12f).apply { maxLines = 2 })
-        row.addView(cell, LinearLayout.LayoutParams(width, -2).apply { rightMargin = dp(10); topMargin = dp(16) })
+        row.addView(cover(f, true), LinearLayout.LayoutParams(width, width * 3 / 2).apply { rightMargin = dp(10); topMargin = dp(14) })
       }
       page.addView(row)
     }
@@ -140,9 +170,11 @@ class MainActivity : Activity() {
     return c.inputStream.use { it.readBytes() }
   }
 
-  private fun update() {
+  private fun update(list: List<DocumentFile> = files) {
+    if (busy) return
+    busy = true
     Toast.makeText(this, "Buscando carátulas…", Toast.LENGTH_SHORT).show()
-    val list = files
+    list.forEach { tried.add(it.name.orEmpty()) }
     Thread {
       var found = 0; var failed = 0
       list.forEach { f ->
@@ -160,7 +192,7 @@ class MainActivity : Activity() {
           }
         } catch (e: Exception) { failed++ }
       }
-      runOnUiThread { Toast.makeText(this, "Encontradas: $found. Con error: $failed", Toast.LENGTH_LONG).show(); draw() }
+      runOnUiThread { busy = false; Toast.makeText(this, "Encontradas: $found. Con error: $failed", Toast.LENGTH_LONG).show(); draw() }
     }.start()
   }
 
